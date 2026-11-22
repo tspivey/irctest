@@ -77,10 +77,14 @@ impl Tab {
         let cursor = self.output.get_insertion_point();
 
         // Newline before rather than after, so there's no empty last line to arrow onto.
-        if self.output.get_last_position() > 0 {
-            self.output.append_text(&format!("\n{line}"));
+        // Not append_text: on Windows it also scrolls a rich edit to the bottom, only for
+        // the cursor restore below to scroll back while the user is reading.
+        let end = self.output.get_last_position();
+        self.output.set_insertion_point(end);
+        if end > 0 {
+            self.output.write_text(&format!("\n{line}"));
         } else {
-            self.output.append_text(line);
+            self.output.write_text(line);
         }
 
         // Positions after the removed text shift back by its length.
