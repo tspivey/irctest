@@ -19,6 +19,8 @@ pub struct Config {
     pub realname: String,
     /// Write conversations to `logs/<server>/<target>/YYYY-MM-DD.log`.
     pub log: bool,
+    /// Volume of the message sounds, 0 to 100 percent.
+    pub sound_volume: u8,
     pub servers: Vec<ServerConfig>,
 }
 
@@ -29,6 +31,7 @@ impl Default for Config {
             username: String::new(),
             realname: String::new(),
             log: true,
+            sound_volume: 100,
             servers: Vec::new(),
         }
     }
@@ -43,6 +46,7 @@ struct StoredConfig {
     username: String,
     realname: String,
     log: bool,
+    sound_volume: u8,
     ignored: Vec<String>,
     servers: Vec<ServerConfig>,
 }
@@ -54,6 +58,7 @@ impl Default for StoredConfig {
             username: String::new(),
             realname: String::new(),
             log: true,
+            sound_volume: 100,
             ignored: Vec::new(),
             servers: Vec::new(),
         }
@@ -74,6 +79,7 @@ impl From<StoredConfig> for Config {
             username: stored.username,
             realname: stored.realname,
             log: stored.log,
+            sound_volume: stored.sound_volume.min(100),
             servers: stored.servers,
         }
     }
@@ -232,6 +238,7 @@ mod tests {
             username: String::new(),
             realname: "Tyler".into(),
             log: false,
+            sound_volume: 40,
             servers: vec![ServerConfig {
                 ignored: Vec::new(),
                 name: "lan".into(),
@@ -350,6 +357,13 @@ mod tests {
         assert_eq!(server.sasl_password, "");
         assert_eq!(config.username, "");
         assert!(config.log);
+        assert_eq!(config.sound_volume, 100);
+    }
+
+    #[test]
+    fn sound_volume_is_at_most_100() {
+        let config: Config = toml::from_str("sound_volume = 250").unwrap();
+        assert_eq!(config.sound_volume, 100);
     }
 
     #[test]

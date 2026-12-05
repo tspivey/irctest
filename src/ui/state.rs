@@ -311,6 +311,7 @@ impl State {
         writer: Writer,
         sync_error: Option<String>,
     ) -> Rc<RefCell<Self>> {
+        let sounds = Sounds::new(config.sound_volume);
         Rc::new_cyclic(|me| {
             RefCell::new(State {
                 config,
@@ -327,7 +328,7 @@ impl State {
                 placeholder: Some(placeholder),
                 speech: Speech::new(),
                 speech_error_shown: false,
-                sounds: Sounds::new(),
+                sounds,
                 logger: Logger::default(),
                 log_error_shown: false,
                 me: me.clone(),
@@ -453,6 +454,7 @@ impl State {
         if !config.log {
             self.logger.close_all();
         }
+        self.sounds.set_volume(config.sound_volume);
         for server in &mut self.servers {
             if let Some(saved) = config
                 .servers

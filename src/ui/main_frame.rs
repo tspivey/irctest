@@ -278,6 +278,7 @@ impl MainFrame {
                         username: config.username.clone(),
                         realname: config.realname.clone(),
                         log: config.log,
+                        sound_volume: config.sound_volume,
                     };
                     if let Some(new) = edit_settings(&frame, &current) {
                         let config = Config {
@@ -285,6 +286,7 @@ impl MainFrame {
                             username: new.username,
                             realname: new.realname,
                             log: new.log,
+                            sound_volume: new.sound_volume,
                             ..config
                         };
                         if let Err(e) = config.save() {

@@ -1,4 +1,4 @@
-//! Global settings: nickname, username, real name, logging.
+//! Global settings: nickname, username, real name, logging, sound volume.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -13,6 +13,8 @@ pub struct Settings {
     pub username: String,
     pub realname: String,
     pub log: bool,
+    /// Percent.
+    pub sound_volume: u8,
 }
 
 /// Shows the dialog; `Some` with the new settings if the user pressed OK.
@@ -38,6 +40,19 @@ pub fn edit_settings(parent: &dyn WxWidget, current: &Settings) -> Option<Settin
     let log = CheckBox::builder(&dialog).with_label("&Log conversations").build();
     log.set_value(current.log);
     sizer.add(&log, 0, SizerFlag::All, 6);
+    let volume_label = StaticText::builder(&dialog).with_label("Sound &volume").build();
+    let volume = Slider::builder(&dialog)
+        .with_value(current.sound_volume.into())
+        .with_min_value(0)
+        .with_max_value(100)
+        .build();
+    sizer.add(
+        &volume_label,
+        0,
+        SizerFlag::Left | SizerFlag::Right | SizerFlag::Top,
+        6,
+    );
+    sizer.add(&volume, 0, SizerFlag::Expand | SizerFlag::All, 6);
     nickname.set_min_size(Size::new(320, -1));
 
     let buttons = BoxSizer::builder(Orientation::Horizontal).build();
@@ -56,6 +71,7 @@ pub fn edit_settings(parent: &dyn WxWidget, current: &Settings) -> Option<Settin
             username: username.get_value().trim().to_string(),
             realname: realname.get_value().trim().to_string(),
             log: log.get_value(),
+            sound_volume: volume.value().clamp(0, 100) as u8,
         });
         dialog.end_modal(ID_OK);
     });

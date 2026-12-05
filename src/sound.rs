@@ -7,11 +7,12 @@
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rodio::{Decoder, DeviceSinkBuilder};
+use rodio::{Decoder, DeviceSinkBuilder, Source};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sound {
@@ -60,20 +61,25 @@ pub fn sound_for(private: bool, speaks: bool, mentions_me: bool) -> Option<Sound
 pub struct Sounds {
     /// None when there are no sound files or the audio device couldn't be opened.
     sender: Option<Sender<Sound>>,
+    /// Percent, read by the audio thread for each sound it starts.
+    volume: Arc<AtomicU8>,
     /// Problems loading the files or opening the audio device, to show the user.
     pub errors: Vec<String>,
 }
 
 impl Sounds {
-    /// Loads the files in `sounds` next to the executable.
-    pub fn new() -> Self {
-        match std::env::current_exe() {
+    /// Loads the files in `sounds` next to the executable, to play at `volume` percent.
+    pub fn new(volume: u8) -> Self {
+        let sounds = match std::env::current_exe() {
             Ok(exe) => Self::from_dir(&exe.with_file_name("sounds")),
             Err(e) => Self {
                 sender: None,
+                volume: Arc::default(),
                 errors: vec![format!("Sounds aren't available: {e}")],
             },
-        }
+        };
+        sounds.set_volume(volume);
+        sounds
     }
 
     /// Reads and checks each sound's file in `dir`, then starts the audio thread if any loaded.
@@ -91,15 +97,21 @@ impl Sounds {
         }
         let mut sounds = Self {
             sender: None,
+            volume: Arc::new(AtomicU8::new(100)),
             errors,
         };
         if loaded.iter().any(Option::is_some) {
-            match start(loaded) {
+            match start(loaded, sounds.volume.clone()) {
                 Ok(sender) => sounds.sender = Some(sender),
                 Err(e) => sounds.errors.push(format!("Sounds aren't available: {e}")),
             }
         }
         sounds
+    }
+
+    /// Percent; applies to sounds started from now on.
+    pub fn set_volume(&self, volume: u8) {
+        self.volume.store(volume.min(100), Ordering::Relaxed);
     }
 
     /// Starts playing `sound` without waiting for it. Sounds without a file are skipped.
@@ -111,12 +123,6 @@ impl Sounds {
         if let Some(sender) = &self.sender {
             let _ = sender.send(sound);
         }
-    }
-}
-
-impl Default for Sounds {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -138,7 +144,7 @@ fn load(path: &Path) -> Result<Arc<[u8]>, String> {
 
 /// Opens the default audio device on a new thread that plays sounds as they're sent. The
 /// device is opened before returning so a failure can be reported.
-fn start(loaded: [Option<Arc<[u8]>>; 3]) -> Result<Sender<Sound>, String> {
+fn start(loaded: [Option<Arc<[u8]>>; 3], volume: Arc<AtomicU8>) -> Result<Sender<Sound>, String> {
     let (sender, receiver) = mpsc::channel();
     let (opened, result) = mpsc::sync_channel(1);
     thread::Builder::new()
@@ -153,7 +159,7 @@ fn start(loaded: [Option<Arc<[u8]>>; 3]) -> Result<Sender<Sound>, String> {
             };
             sink.log_on_drop(false);
             let _ = opened.send(Ok(()));
-            play_until_closed(&sink, &loaded, &receiver);
+            play_until_closed(&sink, &loaded, &volume, &receiver);
         })
         .map_err(|e| e.to_string())?;
     result
@@ -166,19 +172,26 @@ fn start(loaded: [Option<Arc<[u8]>>; 3]) -> Result<Sender<Sound>, String> {
 fn play_until_closed(
     sink: &rodio::MixerDeviceSink,
     loaded: &[Option<Arc<[u8]>>; 3],
+    volume: &AtomicU8,
     receiver: &Receiver<Sound>,
 ) {
     let mut last_played: [Option<Instant>; 3] = [None; 3];
     for sound in receiver {
         let i = SOUNDS.iter().position(|&s| s == sound).unwrap_or_default();
         let Some(bytes) = &loaded[i] else { continue };
+        let volume = volume.load(Ordering::Relaxed);
+        if volume == 0 {
+            continue;
+        }
         if last_played[i].is_some_and(|at| at.elapsed() < COOLDOWN) {
             continue;
         }
         last_played[i] = Some(Instant::now());
         // Checked when loaded, so this only fails if the format is something odd.
         if let Ok(decoder) = Decoder::new(Cursor::new(bytes.clone())) {
-            sink.mixer().add(decoder);
+            // Scaled to how loud it sounds rather than linearly, like a system volume control.
+            sink.mixer()
+                .add(decoder.amplify_normalized(f32::from(volume) / 100.0));
         }
     }
 }
