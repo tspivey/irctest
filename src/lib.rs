@@ -1,5 +1,6 @@
 //! Non-GUI parts of irctest, in a library so examples and tests can use them.
 
+pub mod activity;
 pub mod bouncer;
 pub mod cap;
 pub mod commands;

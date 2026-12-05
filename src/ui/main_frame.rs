@@ -31,6 +31,7 @@ const ID_PREVIOUS_NETWORK: i32 = 1107;
 const ID_STOP_SPEECH: i32 = 1108;
 const ID_SWITCH_PANE: i32 = 1109;
 const ID_SPEECH_HISTORY: i32 = 1110;
+const ID_JUMP_TO_ACTIVITY: i32 = 1111;
 
 thread_local! {
     /// Drains network events on the GUI thread. Set once by `MainFrame::new`.
@@ -89,6 +90,16 @@ impl MainFrame {
             writer,
             sync_error,
         );
+
+        // Selecting a tab by any means (mouse, screen reader) clears its activity. Not borrowed
+        // when the state already is: that's a tab change the state makes itself.
+        let page_state = state.clone();
+        notebook.on_page_changed(move |event| {
+            if let (Ok(state), Some(page)) = (page_state.try_borrow(), event.get_selection()) {
+                state.page_selected(page as usize);
+            }
+            event.base.skip(true);
+        });
 
         let drain_state = state.clone();
         NET_HANDLER.with(|handler| {
@@ -200,6 +211,11 @@ impl MainFrame {
                 ID_PREVIOUS_NETWORK,
                 "Previous net&work\tCtrl+PageUp",
                 "Select the previous server, account or network",
+            )
+            .append_item(
+                ID_JUMP_TO_ACTIVITY,
+                "Jump to &activity	Alt+A",
+                "Select the tab with the newest private message, highlight or message",
             )
             .append_item(
                 ID_SWITCH_PANE,
@@ -356,6 +372,7 @@ impl MainFrame {
                 ID_PREVIOUS_TAB => state.borrow().navigate_tab(false),
                 ID_NEXT_NETWORK => state.borrow().navigate_network(true),
                 ID_PREVIOUS_NETWORK => state.borrow().navigate_network(false),
+                ID_JUMP_TO_ACTIVITY => state.borrow_mut().jump_to_activity(),
                 _ => event.skip(true),
             });
     }

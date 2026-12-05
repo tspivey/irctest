@@ -1,10 +1,11 @@
 //! Application state on the GUI thread: servers, their tabs, routing and typed commands.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 
 use chrono::{DateTime, Local};
+use irctest::activity::{self, Activity, Level};
 use irc_proto::{ChannelExt, ChannelMode, Command, Message, Mode, Prefix, Response};
 use irctest::commands::{Input, join_lines, parse_input, parse_join};
 use irctest::complete::{Completion, order};
@@ -68,6 +69,9 @@ pub struct ChatTab {
     history_attempt: Option<u64>,
     marker_attempt: Option<u64>,
     first_chat: Option<usize>,
+    /// Messages since the tab was last selected, for Alt+A. A `Cell` so selecting a tab can
+    /// clear it without borrowing the state mutably.
+    activity: Cell<Option<Activity>>,
 }
 
 pub struct Server {
@@ -142,6 +146,15 @@ pub struct State {
     logger: Logger,
     /// Whether a log write has failed and been reported (once; later failures are silent).
     log_error_shown: bool,
+    /// Orders activity by arrival, for Alt+A.
+    activity_seq: u64,
+    /// The tab the first of a run of Alt+A presses started from, to go back to once there's no
+    /// activity left.
+    activity_return: Option<TabId>,
+    /// One-shot timer that speaks `announcement`, after the screen reader has announced the
+    /// newly focused tab.
+    announce_timer: Timer<Notebook>,
+    announcement: Option<String>,
     /// For binding input boxes of new tabs back to this state.
     me: Weak<RefCell<State>>,
 }
@@ -312,7 +325,14 @@ impl State {
         sync_error: Option<String>,
     ) -> Rc<RefCell<Self>> {
         let sounds = Sounds::new(config.sound_volume);
-        Rc::new_cyclic(|me| {
+        Rc::new_cyclic(|me: &Weak<RefCell<State>>| {
+            let announce_timer = Timer::new(&notebook);
+            let announcer = me.clone();
+            announce_timer.on_tick(move |_| {
+                if let Some(state) = announcer.upgrade() {
+                    state.borrow_mut().announce_due();
+                }
+            });
             RefCell::new(State {
                 config,
                 sync_data,
@@ -331,6 +351,10 @@ impl State {
                 sounds,
                 logger: Logger::default(),
                 log_error_shown: false,
+                activity_seq: 0,
+                activity_return: None,
+                announce_timer,
+                announcement: None,
                 me: me.clone(),
             })
         })
@@ -1031,6 +1055,7 @@ impl State {
                 history_attempt: None,
                 marker_attempt: None,
                 first_chat: None,
+                activity: Cell::new(None),
             },
         );
         if kind != TabKind::Server {
@@ -1066,6 +1091,61 @@ impl State {
     fn select_tab(&self, s: usize, t: usize) {
         self.notebook.set_selection(self.page_index(s, t));
         self.servers[s].tabs[t].tab.input.set_focus();
+        self.servers[s].tabs[t].activity.set(None);
+    }
+
+    /// The notebook page changed, however it happened: its activity has been seen.
+    pub fn page_selected(&self, page: usize) {
+        if let Some((s, t)) = self.page_to_tab(page) {
+            self.servers[s].tabs[t].activity.set(None);
+        }
+    }
+
+    /// Alt+A: the tab with the most important activity (private, then highlight, then public;
+    /// the most recent first among equals). With none left, goes back to where the first press
+    /// started.
+    pub fn jump_to_activity(&mut self) {
+        let current = self.current_tab();
+        if let Some((s, t)) = current {
+            self.servers[s].tabs[t].activity.set(None);
+        }
+        let found = activity::next(self.servers.iter().enumerate().flat_map(|(s, server)| {
+            server
+                .tabs
+                .iter()
+                .enumerate()
+                .filter_map(move |(t, tab)| tab.activity.get().map(|a| ((s, t), a)))
+        }));
+        let (s, t, level) = match found {
+            Some(((s, t), activity)) => {
+                if self.activity_return.is_none() {
+                    self.activity_return = current.map(|(s, t)| self.servers[s].tabs[t].id);
+                }
+                (s, t, Some(activity.level))
+            }
+            None => match self.activity_return.take().and_then(|id| self.locate(id)) {
+                Some(tab) if Some(tab) != current => (tab.0, tab.1, None),
+                _ => {
+                    self.speech.say("No activity", true);
+                    return;
+                }
+            },
+        };
+        self.select_tab(s, t);
+        let name = &self.servers[s].tabs[t].name;
+        let text = match level {
+            Some(level) => format!("{name}, {}", level.name()),
+            None => name.clone(),
+        };
+        self.announcement = Some(text);
+        self.announce_timer.start(50, true);
+    }
+
+    /// Speaks the tab Alt+A went to, interrupting the screen reader's focus announcement.
+    fn announce_due(&mut self) {
+        if let Some(text) = self.announcement.take() {
+            self.speech.say(&text, true);
+        }
     }
 
     fn remove_tab(&mut self, s: usize, t: usize) {
@@ -2452,6 +2532,15 @@ impl State {
             let speaks = should_speak(self.speech.enabled, tab.speech, false);
             if let Some(sound) = sound_for(private, speaks, mentions_me) {
                 self.sounds.play(sound);
+            }
+            if self.current_tab() != Some((s, t)) {
+                self.activity_seq += 1;
+                let activity = &self.servers[s].tabs[t].activity;
+                activity.set(Some(Activity::raise(
+                    activity.get(),
+                    Level::of(private, mentions_me),
+                    self.activity_seq,
+                )));
             }
         }
         if should_speak(self.speech.enabled, tab.speech, mentions_me) {
