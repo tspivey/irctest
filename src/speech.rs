@@ -2,6 +2,7 @@
 //!
 //! Lives on the GUI thread. Whether a given message is spoken is decided by [`should_speak`].
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -20,7 +21,12 @@ pub struct Speech {
     pub enabled: bool,
     /// Why speech isn't available, if it isn't.
     pub error: Option<String>,
+    /// The last [`HISTORY_LEN`] things sent to speech, oldest first (Ctrl+H).
+    history: VecDeque<String>,
 }
+
+/// How many spoken strings [`Speech::history`] keeps.
+pub const HISTORY_LEN: usize = 100;
 
 impl Speech {
     pub fn new() -> Self {
@@ -30,7 +36,7 @@ impl Speech {
         let prism = Prism::builder()
             .on_availability(move |_, _, _| flag.store(true, Ordering::Relaxed))
             .build();
-        let mut speech = Self { prism: None, backend: None, changed, enabled: true, error: None };
+        let mut speech = Self { prism: None, backend: None, changed, enabled: true, error: None, history: VecDeque::new() };
         match prism {
             Ok(prism) => {
                 speech.prism = Some(&*Box::leak(Box::new(prism)));
@@ -64,6 +70,7 @@ impl Speech {
     /// Speaks regardless of `enabled` (for feedback on the user's own actions).
     /// `interrupt` cuts off anything already being said.
     pub fn say(&mut self, text: &str, interrupt: bool) {
+        remember(&mut self.history, text);
         // For testing: print instead of speaking.
         if std::env::var_os("IRCTEST_SPEECH_LOG").is_some() {
             println!("SPEAK{}: {text}", if interrupt { " (interrupt)" } else { "" });
@@ -96,6 +103,11 @@ impl Speech {
         }
     }
 
+    /// What was spoken, most recent first.
+    pub fn history(&self) -> impl Iterator<Item = &str> {
+        self.history.iter().rev().map(String::as_str)
+    }
+
     /// Speaks a message if `enabled`, queued behind anything already being said.
     pub fn message(&mut self, text: &str) {
         if self.enabled {
@@ -108,6 +120,14 @@ impl Default for Speech {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Adds `text` to the end of the history, dropping the oldest entry once it's full.
+fn remember(history: &mut VecDeque<String>, text: &str) {
+    if history.len() == HISTORY_LEN {
+        history.pop_front();
+    }
+    history.push_back(text.to_string());
 }
 
 /// Global speech off silences everything; otherwise speak if the tab's speech is on or the
@@ -146,6 +166,17 @@ mod tests {
         assert!(!should_speak(true, false, false));
         assert!(should_speak(true, false, true), "mention beats tab speech off");
         assert!(!should_speak(false, true, true), "global off beats everything");
+    }
+
+    #[test]
+    fn history_keeps_the_most_recent() {
+        let mut history = VecDeque::new();
+        for i in 0..HISTORY_LEN + 5 {
+            remember(&mut history, &i.to_string());
+        }
+        assert_eq!(history.len(), HISTORY_LEN);
+        assert_eq!(history.front().map(String::as_str), Some("5"));
+        assert_eq!(history.back().map(String::as_str), Some("104"));
     }
 
     #[test]

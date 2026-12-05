@@ -11,6 +11,7 @@ use super::cert_dialog::ask_certificate;
 use super::ignore_dialog::edit_ignores;
 use super::richedit::disable_beep;
 use super::server_dialog::manage_servers;
+use super::speech_history_dialog::show_speech_history;
 use super::settings_dialog::{Settings, edit_settings};
 use super::state::State;
 
@@ -29,6 +30,7 @@ const ID_NEXT_NETWORK: i32 = 1106;
 const ID_PREVIOUS_NETWORK: i32 = 1107;
 const ID_STOP_SPEECH: i32 = 1108;
 const ID_SWITCH_PANE: i32 = 1109;
+const ID_SPEECH_HISTORY: i32 = 1110;
 
 thread_local! {
     /// Drains network events on the GUI thread. Set once by `MainFrame::new`.
@@ -220,6 +222,11 @@ impl MainFrame {
                 "Toggle &all speech\tShift+F5",
                 "Turn all speech on or off",
             )
+            .append_item(
+                ID_SPEECH_HISTORY,
+                "Speech &history...	Ctrl+H",
+                "Show the last 100 things spoken",
+            )
             .append_separator()
             .append_item(
                 ID_CLOSE_TAB,
@@ -341,6 +348,10 @@ impl MainFrame {
                 ID_SWITCH_PANE => state.borrow().switch_pane(),
                 ID_TOGGLE_SPEECH => state.borrow_mut().toggle_tab_speech(),
                 ID_TOGGLE_ALL_SPEECH => state.borrow_mut().toggle_all_speech(),
+                ID_SPEECH_HISTORY => {
+                    let history = state.borrow().speech_history();
+                    show_speech_history(&frame, &history);
+                }
                 ID_NEXT_TAB => state.borrow().navigate_tab(true),
                 ID_PREVIOUS_TAB => state.borrow().navigate_tab(false),
                 ID_NEXT_NETWORK => state.borrow().navigate_network(true),

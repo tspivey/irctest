@@ -873,6 +873,11 @@ impl State {
         }
     }
 
+    /// Ctrl+H: what was spoken, most recent first.
+    pub fn speech_history(&self) -> Vec<String> {
+        self.speech.history().map(str::to_string).collect()
+    }
+
     /// F4: silences speech in progress.
     pub fn stop_speech(&mut self) {
         self.speech.stop();
