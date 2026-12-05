@@ -14,5 +14,6 @@ pub mod net;
 pub mod playback;
 pub mod read_marker;
 pub mod route;
+pub mod sound;
 pub mod speech;
 pub mod sync_state;

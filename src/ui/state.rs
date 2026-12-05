@@ -18,6 +18,7 @@ use irctest::log::{Logger, SERVER_TARGET};
 use irctest::net::{self, CertificatePrompt, EventSink, NetEvent, Sender, ServerId};
 use irctest::playback::{Deduper, HistoryReason, HistoryRequest, cursor, delivery_policy};
 use irctest::route::{Route, irc_eq, irc_lower, route};
+use irctest::sound::{Sounds, sound_for};
 use irctest::speech::{Speech, mentions, should_speak};
 use irctest::sync_state::{AccountKey, ConversationKey, Cursor, SyncData, Writer};
 use tokio::runtime::Handle;
@@ -137,6 +138,7 @@ pub struct State {
     speech: Speech,
     /// Whether the "speech isn't available" note has been shown (once, in the first server tab).
     speech_error_shown: bool,
+    sounds: Sounds,
     logger: Logger,
     /// Whether a log write has failed and been reported (once; later failures are silent).
     log_error_shown: bool,
@@ -325,6 +327,7 @@ impl State {
                 placeholder: Some(placeholder),
                 speech: Speech::new(),
                 speech_error_shown: false,
+                sounds: Sounds::new(),
                 logger: Logger::default(),
                 log_error_shown: false,
                 me: me.clone(),
@@ -463,6 +466,13 @@ impl State {
             }
         }
         self.config = config;
+    }
+
+    /// Shows problems loading the sound files (once) in tab `t`.
+    fn show_sound_errors(&mut self, s: usize, t: usize) {
+        for error in std::mem::take(&mut self.sounds.errors) {
+            self.line(s, t, &error);
+        }
     }
 
     /// Preserve the link to saved settings when the manager renames a server.
@@ -803,6 +813,7 @@ impl State {
                 self.line(s, t, &format!("Speech isn't available: {error}"));
             }
         }
+        self.show_sound_errors(s, t);
         if let Some(error) = self.sync_error.take() {
             self.append_output(s, 0, &format!("Synchronization state: {error}"));
         }
@@ -2416,7 +2427,7 @@ impl State {
         }
     }
 
-    /// Speaks a PRIVMSG shown in tab `t` if the speech settings allow it.
+    /// Speaks a PRIVMSG shown in tab `t` if the speech settings allow it, and plays its sound.
     fn maybe_speak(&mut self, s: usize, t: usize, msg: &Message, me: &str, speech: &str) {
         let Command::PRIVMSG(_, text) = &msg.command else {
             return;
@@ -2428,11 +2439,15 @@ impl State {
         // Our own messages are spoken like anyone else's, but saying our own nick isn't a mention.
         let from_me = msg.source_nickname().is_some_and(|n| irc_eq(n, me));
         let mentions_me = !from_me && mentions(&strip_formatting(body), me);
-        if should_speak(
-            self.speech.enabled,
-            self.servers[s].tabs[t].speech,
-            mentions_me,
-        ) {
+        let tab = &self.servers[s].tabs[t];
+        if !from_me {
+            let private = tab.kind == TabKind::Query;
+            let speaks = should_speak(self.speech.enabled, tab.speech, false);
+            if let Some(sound) = sound_for(private, speaks, mentions_me) {
+                self.sounds.play(sound);
+            }
+        }
+        if should_speak(self.speech.enabled, tab.speech, mentions_me) {
             self.speech.message(speech);
         }
     }
