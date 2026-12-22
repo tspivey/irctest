@@ -6,26 +6,27 @@ mod tests {
         let existing = vec!["😀 é".into(); 10_000];
         let anchor = ViewAnchor {
             cursor: TextPoint {
-                line: 40,
+                line: 5_000,
                 column: 3,
             },
             selection: Some((
                 TextPoint {
-                    line: 42,
+                    line: 5_002,
                     column: 1,
                 },
                 TextPoint {
-                    line: 39,
+                    line: 4_999,
                     column: 2,
                 },
             )),
         };
         let edit = history_edit(&existing, vec!["older".into(); 3], 20, anchor);
-        assert_eq!(edit.trim_prefix, 3);
+        // 10,003 lines is over the limit, so the output is cut back to 9,000, not 10,000.
+        assert_eq!(edit.trim_prefix, 1_003);
         assert_eq!(
             edit.anchor.cursor,
             TextPoint {
-                line: 40,
+                line: 4_000,
                 column: 3
             }
         );
@@ -41,6 +42,13 @@ mod tests {
         assert_eq!(e.anchor.cursor, TextPoint { line: 1, column: 6 });
         let p = delivery_policy(Some(HistoryReason::Older), false);
         assert!(!p.speak && !p.membership && !p.log);
+    }
+    #[test]
+    fn output_is_trimmed_in_batches_past_the_limit() {
+        assert_eq!(lines_to_trim(0), 0);
+        assert_eq!(lines_to_trim(MAX_LINES), 0);
+        assert_eq!(lines_to_trim(MAX_LINES + 1), MAX_LINES + 1 - TRIM_TO_LINES);
+        assert_eq!(MAX_LINES + 1 - lines_to_trim(MAX_LINES + 1), TRIM_TO_LINES);
     }
     #[test]
     fn history_into_an_empty_view_keeps_the_anchor_on_a_valid_line() {
@@ -106,6 +114,21 @@ pub struct TimelineEdit {
     pub trim_prefix: usize,
     pub anchor: ViewAnchor,
 }
+/// Most lines a tab's output keeps.
+pub const MAX_LINES: usize = 10_000;
+/// Removing the first lines of a full rich edit control takes most of a second, so a tab
+/// over `MAX_LINES` is cut back to this many: one pause per 1,000 lines, not every line.
+pub const TRIM_TO_LINES: usize = 9_000;
+
+/// How many of the oldest lines to remove from output holding `lines` lines.
+pub fn lines_to_trim(lines: usize) -> usize {
+    if lines > MAX_LINES {
+        lines - TRIM_TO_LINES
+    } else {
+        0
+    }
+}
+
 pub fn history_edit(
     existing: &[String],
     older: Vec<String>,
@@ -114,7 +137,7 @@ pub fn history_edit(
 ) -> TimelineEdit {
     let at = insert_at.min(existing.len());
     let count = older.len();
-    let trim = (existing.len() + count).saturating_sub(10_000);
+    let trim = lines_to_trim(existing.len() + count);
     let shift = |p: &mut TextPoint| {
         if existing.is_empty() {
             *p = TextPoint::default();

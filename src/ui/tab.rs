@@ -1,10 +1,10 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use irctest::playback::{TextPoint, ViewAnchor, history_edit};
+use irctest::playback::{TextPoint, ViewAnchor, history_edit, lines_to_trim};
 use wxdragon::prelude::*;
 
-use super::richedit::disable_beep;
+use super::richedit::{disable_beep, disable_undo};
 
 /// One notebook page: a read-only output box above a single-line input box.
 pub struct Tab {
@@ -36,6 +36,7 @@ impl Tab {
             )
             .build();
         disable_beep(&output);
+        disable_undo(&output);
         let output_reviewed = Rc::new(Cell::new(false));
         let reviewed = output_reviewed.clone();
         output.on_set_focus(move |event| {
@@ -71,7 +72,7 @@ impl Tab {
     }
 
     /// Starts at the end until Output is first focused, then preserves reading position.
-    /// Beyond `MAX_LINES`, the oldest lines are removed.
+    /// Beyond `MAX_LINES`, the oldest lines are removed down to `TRIM_TO_LINES`.
     pub fn append_line(&self, line: &str) -> usize {
         let (sel_from, sel_to) = self.output.get_selection();
         let cursor = self.output.get_insertion_point();
@@ -166,10 +167,11 @@ impl Tab {
         }
     }
 
-    /// Removes the oldest lines beyond `MAX_LINES`; returns how many characters went.
+    /// Past `MAX_LINES`, removes the oldest lines down to `TRIM_TO_LINES`; returns how
+    /// many characters went.
     fn trim_to_max_lines(&self) -> i64 {
-        let excess = self.output.get_number_of_lines() as i64 - MAX_LINES;
-        if excess <= 0 {
+        let excess = lines_to_trim(self.output.get_number_of_lines().max(0) as usize) as i64;
+        if excess == 0 {
             return 0;
         }
         // Start of the first line to keep.
@@ -188,7 +190,4 @@ pub struct HistoryInsertion {
     pub inserted: usize,
     pub trimmed: usize,
 }
-
-/// Lines kept in each tab's output.
-const MAX_LINES: i64 = 10_000;
 

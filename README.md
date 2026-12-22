@@ -35,7 +35,8 @@ mentions can still be announced when that tab's speech is off. The client
 starts each output cursor at the bottom, including restored startup history.
 Once you focus Output to review it, the client preserves the cursor and selection
 when appending messages and adjusts them when inserting history or removing old
-lines. Each tab retains at most 10,000 output lines.
+lines. Each tab retains at most 10,000 output lines; past that, the oldest
+lines are removed in one batch, leaving 9,000.
 
 Open Server, Ignore to hide messages from a nickname or channel. Choose a
 server in the combo box before the name field, type one name, and choose Add.

@@ -36,3 +36,23 @@ pub fn disable_beep(ctrl: &TextCtrl) {
 
 #[cfg(not(windows))]
 pub fn disable_beep(_ctrl: &TextCtrl) {}
+
+/// Turns off a rich edit control's undo history (`EM_SETUNDOLIMIT` 0), so edits such as
+/// trimming old output don't keep copies of the removed text. Does nothing outside Windows.
+#[cfg(windows)]
+pub fn disable_undo(ctrl: &TextCtrl) {
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::Controls::RichEdit::EM_SETUNDOLIMIT;
+    use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
+
+    let hwnd = HWND(ctrl.get_handle());
+    if hwnd.is_invalid() {
+        return;
+    }
+    unsafe {
+        SendMessageW(hwnd, EM_SETUNDOLIMIT, Some(WPARAM(0)), Some(LPARAM(0)));
+    }
+}
+
+#[cfg(not(windows))]
+pub fn disable_undo(_ctrl: &TextCtrl) {}
